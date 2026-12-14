@@ -89,7 +89,8 @@ class ScrewTracker:
             tr["matched"] = False
 
         pairs = []
-        for d_idx, (bx1, by1, bx2, by2, conf, sub_cnt) in enumerate(detections):
+        for d_idx, det in enumerate(detections):
+            bx1, by1, bx2, by2, conf, sub_cnt = det[:6]
             dcx, dcy = (bx1 + bx2) * 0.5, (by1 + by2) * 0.5
             max_dist = max(48.0, 1.5 * max(bx2 - bx1, by2 - by1))
             for t_idx, tr in enumerate(self.tracks):
@@ -104,11 +105,14 @@ class ScrewTracker:
                 continue
             used_d.add(d_idx)
             used_t.add(t_idx)
-            bx1, by1, bx2, by2, conf, sub_cnt = detections[d_idx]
+            det = detections[d_idx]
+            bx1, by1, bx2, by2, conf, sub_cnt = det[:6]
+            poly = det[6] if len(det) > 6 else None
             tr = self.tracks[t_idx]
             tr["cx"] = (bx1 + bx2) * 0.5
             tr["cy"] = (by1 + by2) * 0.5
             tr["box"] = (bx1, by1, bx2, by2)
+            tr["poly"] = poly
             tr["conf"] = conf
             tr["hits"] += 1
             tr["missed"] = 0
@@ -136,14 +140,17 @@ class ScrewTracker:
         self.tracks = kept_tracks
         self.confirmed_total = sum(tr["sub_cnt"] for tr in self.tracks if tr["confirmed"])
 
-        for d_idx, (bx1, by1, bx2, by2, conf, sub_cnt) in enumerate(detections):
+        for d_idx, det in enumerate(detections):
             if d_idx in used_d:
                 continue
+            bx1, by1, bx2, by2, conf, sub_cnt = det[:6]
+            poly = det[6] if len(det) > 6 else None
             self.tracks.append({
                 "id": None,
                 "cx": (bx1 + bx2) * 0.5,
                 "cy": (by1 + by2) * 0.5,
                 "box": (bx1, by1, bx2, by2),
+                "poly": poly,
                 "conf": conf,
                 "sub_cnt": sub_cnt,
                 "hits": 1,
@@ -156,7 +163,7 @@ class ScrewTracker:
         for tr in self.tracks:
             if tr["matched"]:
                 bx1, by1, bx2, by2 = tr["box"]
-                out.append((bx1, by1, bx2, by2, tr["conf"], tr["sub_cnt"], tr["id"], tr["confirmed"]))
+                out.append((bx1, by1, bx2, by2, tr["conf"], tr["sub_cnt"], tr["id"], tr["confirmed"], tr.get("poly")))
         return out
 
 
@@ -188,7 +195,10 @@ class ScrewONNXDetector:
         blob = np.transpose(rgb, (2, 0, 1)).astype(np.float32) / 255.0
         blob = np.expand_dims(blob, axis=0)
 
-        preds = self.session.run(None, {self.input_name: blob})[0][0].T  # (8400, 5)
+        outputs = self.session.run(None, {self.input_name: blob})
+        preds = outputs[0][0].T  # (8400, 5 or 37)
+        protos = outputs[1][0] if len(outputs) > 1 else None  # (32, 160, 160)
+
         scores = preds[:, 4]
         mask = scores >= conf_thresh
         preds = preds[mask]
@@ -206,11 +216,40 @@ class ScrewONNXDetector:
 
         out = []
         for idx in np.array(indices).flatten():
-            bx1 = (x1[idx] - dw) / r
-            by1 = (y1[idx] - dh) / r
-            bx2 = (x1[idx] + bw[idx] - dw) / r
-            by2 = (y1[idx] + bh[idx] - dh) / r
-            out.append((bx1, by1, bx2, by2, float(scores[idx])))
+            px1_640, py1_640 = x1[idx], y1[idx]
+            px2_640, py2_640 = x1[idx] + bw[idx], y1[idx] + bh[idx]
+            bx1 = (px1_640 - dw) / r
+            by1 = (py1_640 - dh) / r
+            bx2 = (px2_640 - dw) / r
+            by2 = (py2_640 - dh) / r
+
+            mask_bin = None
+            poly = None
+            if protos is not None and preds.shape[1] > 5:
+                coeffs = preds[idx, 5:]
+                raw_m = np.tensordot(coeffs, protos, axes=([0], [0]))
+                prob_m = 1.0 / (1.0 + np.exp(-np.clip(raw_m, -15.0, 15.0)))
+                mh, mw = prob_m.shape
+                sx = mw / self.imgsz
+                sy = mh / self.imgsz
+                mx1 = max(0, int(np.floor(px1_640 * sx)))
+                my1 = max(0, int(np.floor(py1_640 * sy)))
+                mx2 = min(mw, int(np.ceil(px2_640 * sx)))
+                my2 = min(mh, int(np.ceil(py2_640 * sy)))
+                if mx2 > mx1 and my2 > my1:
+                    crop_m = prob_m[my1:my2, mx1:mx2]
+                    rx1, ry1 = max(0, int(bx1)), max(0, int(by1))
+                    rx2, ry2 = min(w, int(bx2)), min(h, int(by2))
+                    if rx2 > rx1 and ry2 > ry1:
+                        up_m = cv2.resize(crop_m, (rx2 - rx1, ry2 - ry1), interpolation=cv2.INTER_LINEAR)
+                        mask_bin = (up_m > 0.50).astype(np.uint8) * 255
+                        pts = np.column_stack(np.where(mask_bin > 0))[:, ::-1]
+                        if len(pts) >= 12:
+                            rect = cv2.minAreaRect(pts.astype(np.float32))
+                            box_pts = cv2.boxPoints(rect)
+                            poly = [[int(rx1 + p[0]), int(ry1 + p[1])] for p in box_pts]
+
+            out.append((bx1, by1, bx2, by2, float(scores[idx]), mask_bin, poly))
         return out
 
     def process_roi(self, roi, conf_thresh=0.25):
@@ -221,14 +260,14 @@ class ScrewONNXDetector:
         valid = []
         rh, rw = roi.shape[:2]
         roi_area = float(rh * rw)
-        for bx1, by1, bx2, by2, conf in raw:
+        for bx1, by1, bx2, by2, conf, mask_bin, poly in raw:
             x1, y1 = max(0, int(bx1)), max(0, int(by1))
             x2, y2 = min(rw, int(bx2)), min(rh, int(by2))
             bw, bh = x2 - x1, y2 - y1
             if bw < 8 or bh < 8:
                 continue
-            area = bw * bh
-            if area > roi_area * 0.10:
+            box_area = bw * bh
+            if box_area > roi_area * 0.10:
                 continue
             box_skin = skin_mask[y1:y2, x1:x2]
             if box_skin.size > 0 and (np.count_nonzero(box_skin) / box_skin.size) > 0.20:
@@ -236,24 +275,40 @@ class ScrewONNXDetector:
             crop_gray = cv2.cvtColor(roi[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
             if crop_gray.size > 0 and float(np.std(crop_gray)) < 14.0:
                 continue
-            valid.append((x1, y1, x2, y2, conf, area))
+            seg_area = int(np.count_nonzero(mask_bin)) if mask_bin is not None else box_area
+            valid.append((x1, y1, x2, y2, conf, max(seg_area, 1), mask_bin, poly))
 
-        valid = _dedup_boxes(valid)
+        dedup_in = [(x1, y1, x2, y2, conf, area) for (x1, y1, x2, y2, conf, area, _, _) in valid]
+        kept_coords = set((k[0], k[1], k[2], k[3]) for k in _dedup_boxes(dedup_in))
+        valid = [v for v in valid if (v[0], v[1], v[2], v[3]) in kept_coords]
         if not valid:
             return 0, hand_present, []
 
         areas = [item[5] for item in valid]
         median_single_area = float(np.percentile(areas, 40)) if len(areas) >= 3 else float(statistics.median(areas))
-        median_single_area = max(median_single_area, 120.0)
+        median_single_area = max(median_single_area, 80.0)
 
         total_count = 0
         drawn_items = []
-        for x1, y1, x2, y2, conf, area in valid:
-            if area > 2.0 * median_single_area:
-                sub_cnt = count_cluster_peaks(roi[y1:y2, x1:x2], area, median_single_area)
+        for x1, y1, x2, y2, conf, area, mask_bin, poly in valid:
+            if area > 1.95 * median_single_area:
+                if mask_bin is not None and np.count_nonzero(mask_bin) > 20:
+                    dist = cv2.distanceTransform(mask_bin, cv2.DIST_L2, 5)
+                    dist_s = cv2.GaussianBlur(dist, (3, 3), 0)
+                    max_d = float(dist_s.max())
+                    if max_d >= 1.8:
+                        local_max = cv2.dilate(dist_s, np.ones((7, 7), np.uint8))
+                        peaks = ((dist_s == local_max) & (dist_s >= max(1.8, 0.40 * max_d))).astype(np.uint8)
+                        n_lbl, _ = cv2.connectedComponents(peaks)
+                        max_p = max(2, int(round(area / median_single_area)) + 1)
+                        sub_cnt = min(max(1, n_lbl - 1), max_p)
+                    else:
+                        sub_cnt = 1
+                else:
+                    sub_cnt = count_cluster_peaks(roi[y1:y2, x1:x2], area, median_single_area)
             else:
                 sub_cnt = 1
             total_count += sub_cnt
-            drawn_items.append((x1, y1, x2, y2, conf, sub_cnt))
+            drawn_items.append((x1, y1, x2, y2, conf, sub_cnt, poly))
 
         return total_count, hand_present, drawn_items

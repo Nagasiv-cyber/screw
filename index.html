@@ -81,8 +81,8 @@
   <div class="container">
     <header>
       <div>
-        <h1>Set Screw Counter <span style="color:var(--accent)">Cloud v5</span></h1>
-        <div style="font-size:0.82rem;color:var(--muted);">best_v5.onnx • Browser Camera &amp; Photo Upload</div>
+        <h1>Set Screw Counter <span style="color:var(--accent)">Seg v6</span></h1>
+        <div style="font-size:0.82rem;color:var(--muted);">YOLOv8n-Seg ONNX • Rotated Segmentation Boxes</div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
         <span id="handBadge" class="badge hand" style="display:none;">HAND FROZEN</span>
@@ -190,10 +190,18 @@
         ctx.strokeRect(rx1 * sx, ry1 * sy, (rx2 - rx1) * sx, (ry2 - ry1) * sy);
       }
       for (const b of overlay.boxes || []) {
-        const [x1, y1, x2, y2, conf, sub, tid, confirmed] = b;
+        const [x1, y1, x2, y2, conf, sub, tid, confirmed, poly] = b;
         ctx.strokeStyle = confirmed ? (sub > 1 ? '#f59e0b' : '#22c55e') : '#94a3b8';
         ctx.lineWidth = 2;
-        ctx.strokeRect(x1 * sx, y1 * sy, (x2 - x1) * sx, (y2 - y1) * sy);
+        if (poly && poly.length >= 4) {
+          ctx.beginPath();
+          ctx.moveTo(poly[0][0] * sx, poly[0][1] * sy);
+          for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0] * sx, poly[i][1] * sy);
+          ctx.closePath();
+          ctx.stroke();
+        } else {
+          ctx.strokeRect(x1 * sx, y1 * sy, (x2 - x1) * sx, (y2 - y1) * sy);
+        }
         const label = confirmed ? (sub > 1 ? `#${tid} x${sub}` : `#${tid} (${conf.toFixed(2)})`) : `? (${conf.toFixed(2)})`;
         ctx.fillStyle = ctx.strokeStyle;
         ctx.font = '600 13px sans-serif';

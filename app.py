@@ -10,7 +10,7 @@ import numpy as np
 from detector import ROI_X1, ROI_X2, ROI_Y1, ROI_Y2, ScrewONNXDetector, ScrewTracker
 
 PORT = int(os.environ.get("PORT", "7860"))
-MODEL_PATH = os.environ.get("MODEL_PATH", "best_v5.onnx")
+MODEL_PATH = os.environ.get("MODEL_PATH", "best_seg_v6.onnx" if os.path.exists("best_seg_v6.onnx") else "best_v5.onnx")
 
 DETECTOR = ScrewONNXDetector(MODEL_PATH, imgsz=640)
 TRACKERS = {}
@@ -111,16 +111,16 @@ class CloudHandler(BaseHTTPRequestHandler):
             else:
                 tracked = tracker.update(items)
                 confirmed_count = int(tracker.confirmed_total)
-                out_boxes = [
-                    [int(rx1 + bx1), int(ry1 + by1), int(rx1 + bx2), int(ry1 + by2), round(float(c), 2), int(sc), tid, bool(confd)]
-                    for (bx1, by1, bx2, by2, c, sc, tid, confd) in tracked
-                ]
+                out_boxes = []
+                for (bx1, by1, bx2, by2, c, sc, tid, confd, poly) in tracked:
+                    shifted_poly = [[int(rx1 + px), int(ry1 + py)] for (px, py) in poly] if poly else None
+                    out_boxes.append([int(rx1 + bx1), int(ry1 + by1), int(rx1 + bx2), int(ry1 + by2), round(float(c), 2), int(sc), tid, bool(confd), shifted_poly])
         else:
             confirmed_count = int(raw_count)
-            out_boxes = [
-                [int(rx1 + bx1), int(ry1 + by1), int(rx1 + bx2), int(ry1 + by2), round(float(c), 2), int(sc), i + 1, True]
-                for i, (bx1, by1, bx2, by2, c, sc) in enumerate(items)
-            ]
+            out_boxes = []
+            for i, (bx1, by1, bx2, by2, c, sc, poly) in enumerate(items):
+                shifted_poly = [[int(rx1 + px), int(ry1 + py)] for (px, py) in poly] if poly else None
+                out_boxes.append([int(rx1 + bx1), int(ry1 + by1), int(rx1 + bx2), int(ry1 + by2), round(float(c), 2), int(sc), i + 1, True, shifted_poly])
 
         ms = round((time.time() - t0) * 1000.0, 1)
         self._send_json({
