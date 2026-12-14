@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: screw-counter-v5
+    runtime: docker
+    plan: free
+    envVars:
+      - key: PORT
+        value: 7860

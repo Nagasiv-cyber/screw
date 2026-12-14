@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Set Screw Counter — Cloud AI</title>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --border: #334155;
+      --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8;
+      --green: #22c55e; --amber: #f59e0b; --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); min-height: 100vh; padding: 18px;
+    }
+    .container { max-width: 1180px; margin: 0 auto; }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid var(--border);
+    }
+    h1 { font-size: 1.35rem; font-weight: 700; }
+    .badge {
+      padding: 6px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+      border: 1px solid var(--border); background: var(--card); color: var(--muted);
+    }
+    .badge.live { background: rgba(34,197,94,0.15); color: var(--green); border-color: var(--green); }
+    .badge.hand { background: rgba(245,158,11,0.2); color: var(--amber); border-color: var(--amber); }
+
+    .grid { display: grid; grid-template-columns: 1fr 340px; gap: 18px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+
+    .stage {
+      position: relative; background: #020617; border-radius: 10px;
+      overflow: hidden; aspect-ratio: 4/3; display: flex; align-items: center; justify-content: center;
+    }
+    canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
+    video { display: none; }
+
+    .count-box {
+      text-align: center; padding: 18px 12px; border-radius: 12px;
+      background: #0f172a; border: 1px solid var(--border); margin-bottom: 14px;
+    }
+    .count-label { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .count-val { font-size: 3.8rem; font-weight: 800; line-height: 1.1; margin: 6px 0; color: var(--accent); }
+    .count-val.ok { color: var(--green); }
+    .count-val.warn { color: var(--amber); }
+
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    .stat { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+    .stat-k { font-size: 0.74rem; color: var(--muted); }
+    .stat-v { font-size: 1.1rem; font-weight: 700; margin-top: 2px; }
+
+    .controls { display: flex; flex-direction: column; gap: 10px; }
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    button, .file-btn {
+      cursor: pointer; border: none; border-radius: 10px; padding: 10px 12px;
+      font-size: 0.9rem; font-weight: 600; text-align: center; display: inline-block;
+    }
+    .btn-primary { background: var(--green); color: #052e16; }
+    .btn-danger { background: var(--red); color: #fff; }
+    .btn-secondary { background: #334155; color: var(--text); }
+    .btn-accent { background: var(--accent); color: #082f49; }
+
+    .field { display: flex; flex-direction: column; gap: 5px; font-size: 0.84rem; color: var(--muted); }
+    .field-row { display: flex; justify-content: space-between; color: var(--text); font-weight: 600; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    input[type="number"], select {
+      background: #0f172a; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-size: 0.9rem;
+    }
+    .err {
+      margin-top: 10px; padding: 10px; border-radius: 8px; display: none;
+      background: rgba(239,68,68,0.15); border: 1px solid var(--red); color: #fecaca; font-size: 0.84rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Set Screw Counter <span style="color:var(--accent)">Cloud v5</span></h1>
+        <div style="font-size:0.82rem;color:var(--muted);">best_v5.onnx • Browser Camera &amp; Photo Upload</div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span id="handBadge" class="badge hand" style="display:none;">HAND FROZEN</span>
+        <span id="runBadge" class="badge">READY</span>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <div class="stage">
+          <video id="video" playsinline autoplay muted></video>
+          <canvas id="canvas" width="800" height="600"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="count-box">
+          <div class="count-label">Detected Screw Count</div>
+          <div id="stableCount" class="count-val">0</div>
+          <div id="targetDiff" style="font-size:0.88rem;color:var(--muted);">Target: 42</div>
+        </div>
+
+        <div class="stats">
+          <div class="stat"><div class="stat-k">Raw Detections</div><div id="rawCount" class="stat-v">0</div></div>
+          <div class="stat"><div class="stat-k">Latency</div><div id="latVal" class="stat-v">0 ms</div></div>
+        </div>
+
+        <div class="controls">
+          <div class="btn-row">
+            <button id="camBtn" class="btn-primary" onclick="toggleCamera()">Start Camera</button>
+            <button class="btn-secondary" onclick="switchFacing()">Flip Camera</button>
+          </div>
+
+          <label class="file-btn btn-accent">
+            Upload Screw Photo
+            <input type="file" accept="image/*" style="display:none" onchange="handlePhoto(event)" />
+          </label>
+
+          <button class="btn-secondary" onclick="resetTracker()">Reset Confirmed Count</button>
+
+          <div class="field">
+            <div class="field-row"><span>Confidence Threshold</span><span id="confLabel">0.25</span></div>
+            <input id="confSlider" type="range" min="0.10" max="0.70" step="0.01" value="0.25"
+              oninput="document.getElementById('confLabel').textContent=parseFloat(this.value).toFixed(2)" />
+          </div>
+
+          <div class="field">
+            <label for="targetInput">Expected Pile Target</label>
+            <input id="targetInput" type="number" min="1" max="500" value="42" />
+          </div>
+
+          <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;cursor:pointer;">
+            <input id="freezeCheck" type="checkbox" checked /> Freeze Count on Hand Detected
+          </label>
+        </div>
+
+        <div id="errBox" class="err"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const sessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+
+    let stream = null;
+    let facingMode = 'environment';
+    let running = false;
+    let inFlight = false;
+    let latestOverlay = { boxes: [], roi: null };
+
+    function drawPlaceholder(msg) {
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '600 20px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(msg, canvas.width / 2, canvas.height / 2);
+    }
+    drawPlaceholder('Click "Start Camera" or "Upload Screw Photo"');
+
+    function updateUI(confirmed, raw, hand, ms) {
+      const target = parseInt(document.getElementById('targetInput').value || '42', 10);
+      const countEl = document.getElementById('stableCount');
+      countEl.textContent = confirmed;
+      const diff = confirmed - target;
+      countEl.className = 'count-val' + (diff === 0 ? ' ok' : (Math.abs(diff) <= 3 ? ' warn' : ''));
+      document.getElementById('targetDiff').textContent = diff === 0 ? `Target ${target} reached` : `Target: ${target} (${diff > 0 ? '+' : ''}${diff})`;
+      document.getElementById('rawCount').textContent = raw;
+      document.getElementById('latVal').textContent = `${Math.round(ms)} ms`;
+      document.getElementById('handBadge').style.display = hand ? 'inline-block' : 'none';
+    }
+
+    function drawBoxes(overlay) {
+      if (overlay.roi) {
+        const [rx1, ry1, rx2, ry2] = overlay.roi;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(rx1, ry1, rx2 - rx1, ry2 - ry1);
+      }
+      for (const b of overlay.boxes || []) {
+        const [x1, y1, x2, y2, conf, sub, tid, confirmed] = b;
+        ctx.strokeStyle = confirmed ? (sub > 1 ? '#f59e0b' : '#22c55e') : '#94a3b8';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        const label = confirmed ? (sub > 1 ? `#${tid} x${sub}` : `#${tid} (${conf.toFixed(2)})`) : `? (${conf.toFixed(2)})`;
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.font = '600 13px sans-serif';
+        ctx.fillText(label, x1, Math.max(14, y1 - 4));
+      }
+    }
+
+    async function toggleCamera() {
+      if (running) {
+        stopCamera();
+        return;
+      }
+      document.getElementById('errBox').style.display = 'none';
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+        canvas.width = video.videoWidth || 800;
+        canvas.height = video.videoHeight || 600;
+        running = true;
+        document.getElementById('camBtn').textContent = 'Stop Camera';
+        document.getElementById('camBtn').className = 'btn-danger';
+        document.getElementById('runBadge').textContent = 'LIVE';
+        document.getElementById('runBadge').className = 'badge live';
+        renderLoop();
+      } catch (e) {
+        const err = document.getElementById('errBox');
+        err.textContent = 'Camera access denied or unavailable: ' + e.message;
+        err.style.display = 'block';
+      }
+    }
+
+    function stopCamera() {
+      running = false;
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+      }
+      document.getElementById('camBtn').textContent = 'Start Camera';
+      document.getElementById('camBtn').className = 'btn-primary';
+      document.getElementById('runBadge').textContent = 'READY';
+      document.getElementById('runBadge').className = 'badge';
+    }
+
+    async function switchFacing() {
+      facingMode = facingMode === 'environment' ? 'user' : 'environment';
+      if (running) {
+        stopCamera();
+        await toggleCamera();
+      }
+    }
+
+    function renderLoop() {
+      if (!running) return;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      drawBoxes(latestOverlay);
+      if (!inFlight) {
+        sendFrame();
+      }
+      requestAnimationFrame(renderLoop);
+    }
+
+    async function sendFrame() {
+      inFlight = true;
+      try {
+        const off = document.createElement('canvas');
+        off.width = canvas.width; off.height = canvas.height;
+        off.getContext('2d').drawImage(video, 0, 0, off.width, off.height);
+        const dataUrl = off.toDataURL('image/jpeg', 0.8);
+        const res = await fetch('api/detect_frame', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            session_id: sessionId,
+            image: dataUrl,
+            conf: parseFloat(document.getElementById('confSlider').value),
+            freeze_on_hand: document.getElementById('freezeCheck').checked,
+            use_tracker: true,
+            use_roi: true
+          })
+        });
+        const data = await res.json();
+        latestOverlay = data;
+        updateUI(data.confirmed_count, data.raw_count, data.hand_present, data.ms);
+      } catch (e) {
+        // Ignore transient network errors
+      } finally {
+        inFlight = false;
+      }
+    }
+
+    async function handlePhoto(ev) {
+      const file = ev.target.files[0];
+      if (!file) return;
+      stopCamera();
+      const img = new Image();
+      img.onload = async () => {
+        canvas.width = img.width;
+        canvas.height = img.height;
+        ctx.drawImage(img, 0, 0);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+        const res = await fetch('api/detect_frame', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            session_id: sessionId,
+            image: dataUrl,
+            conf: parseFloat(document.getElementById('confSlider').value),
+            freeze_on_hand: false,
+            use_tracker: false,
+            use_roi: false
+          })
+        });
+        const data = await res.json();
+        ctx.drawImage(img, 0, 0);
+        drawBoxes(data);
+        updateUI(data.confirmed_count, data.raw_count, data.hand_present, data.ms);
+      };
+      img.src = URL.createObjectURL(file);
+    }
+
+    async function resetTracker() {
+      latestOverlay = { boxes: [], roi: null };
+      await fetch('api/detect_frame', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId, reset_tracker: true })
+      });
+      updateUI(0, 0, false, 0);
+    }
+  </script>
+</body>
+</html>
