@@ -154,7 +154,9 @@
     let facingMode = 'environment';
     let running = false;
     let inFlight = false;
-    let latestOverlay = { boxes: [], roi: null };
+    let latestOverlay = { boxes: [], roi: null, scaleX: 1, scaleY: 1 };
+    const sendCanvas = document.createElement('canvas');
+    const sendCtx = sendCanvas.getContext('2d');
 
     function drawPlaceholder(msg) {
       ctx.fillStyle = '#020617';
@@ -179,21 +181,23 @@
     }
 
     function drawBoxes(overlay) {
+      const sx = overlay.scaleX || 1;
+      const sy = overlay.scaleY || 1;
       if (overlay.roi) {
         const [rx1, ry1, rx2, ry2] = overlay.roi;
         ctx.strokeStyle = '#38bdf8';
         ctx.lineWidth = 2;
-        ctx.strokeRect(rx1, ry1, rx2 - rx1, ry2 - ry1);
+        ctx.strokeRect(rx1 * sx, ry1 * sy, (rx2 - rx1) * sx, (ry2 - ry1) * sy);
       }
       for (const b of overlay.boxes || []) {
         const [x1, y1, x2, y2, conf, sub, tid, confirmed] = b;
         ctx.strokeStyle = confirmed ? (sub > 1 ? '#f59e0b' : '#22c55e') : '#94a3b8';
         ctx.lineWidth = 2;
-        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        ctx.strokeRect(x1 * sx, y1 * sy, (x2 - x1) * sx, (y2 - y1) * sy);
         const label = confirmed ? (sub > 1 ? `#${tid} x${sub}` : `#${tid} (${conf.toFixed(2)})`) : `? (${conf.toFixed(2)})`;
         ctx.fillStyle = ctx.strokeStyle;
         ctx.font = '600 13px sans-serif';
-        ctx.fillText(label, x1, Math.max(14, y1 - 4));
+        ctx.fillText(label, x1 * sx, Math.max(14, y1 * sy - 4));
       }
     }
 
@@ -258,10 +262,12 @@
     async function sendFrame() {
       inFlight = true;
       try {
-        const off = document.createElement('canvas');
-        off.width = canvas.width; off.height = canvas.height;
-        off.getContext('2d').drawImage(video, 0, 0, off.width, off.height);
-        const dataUrl = off.toDataURL('image/jpeg', 0.8);
+        const sw = Math.min(640, canvas.width || 640);
+        const sh = Math.max(240, Math.round(sw * (canvas.height / Math.max(1, canvas.width))));
+        sendCanvas.width = sw;
+        sendCanvas.height = sh;
+        sendCtx.drawImage(video, 0, 0, sw, sh);
+        const dataUrl = sendCanvas.toDataURL('image/jpeg', 0.65);
         const res = await fetch('api/detect_frame', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -275,12 +281,14 @@
           })
         });
         const data = await res.json();
+        data.scaleX = canvas.width / sw;
+        data.scaleY = canvas.height / sh;
         latestOverlay = data;
         updateUI(data.confirmed_count, data.raw_count, data.hand_present, data.ms);
       } catch (e) {
         // Ignore transient network errors
       } finally {
-        inFlight = false;
+        setTimeout(() => { inFlight = false; }, 40);
       }
     }
 

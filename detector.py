@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
-ROI_X1, ROI_Y1, ROI_X2, ROI_Y2 = 0.08, 0.12, 0.92, 0.95
+ROI_X1, ROI_Y1, ROI_X2, ROI_Y2 = 0.04, 0.08, 0.96, 0.96
 
 
 def get_skin_mask(bgr_img):
@@ -163,7 +163,11 @@ class ScrewTracker:
 class ScrewONNXDetector:
     def __init__(self, model_path="best_v5.onnx", imgsz=640):
         self.imgsz = imgsz
-        self.session = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 2
+        opts.inter_op_num_threads = 1
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        self.session = ort.InferenceSession(model_path, sess_options=opts, providers=["CPUExecutionProvider"])
         self.input_name = self.session.get_inputs()[0].name
         # Warmup
         self.session.run(None, {self.input_name: np.zeros((1, 3, imgsz, imgsz), dtype=np.float32)})
